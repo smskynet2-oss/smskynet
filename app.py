@@ -5,8 +5,6 @@ import json
 import io
 import re
 import zipfile
-import os
-import tempfile
 import hashlib
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -209,39 +207,14 @@ def show_image(data, caption=None):
         st.image(data, caption=caption, use_column_width=True)
 
 
-# All sessions on this server read the same file. The repository image is the fallback.
-SHARED_BANNER_FILE = BASE_DIR / ".banner_runtime.png"
-
-
+# Read the repository banner only; visitors cannot overwrite it.
 def current_banner():
-    for path, label in ((SHARED_BANNER_FILE, "사이트 공통 저장 이미지"),
-                        (BANNER_FILE, "기본 배너 이미지")):
+    if BANNER_FILE.is_file():
         try:
-            if path.is_file():
-                return kepco_hwp.prepare_banner(path.read_bytes())[0], label
+            return kepco_hwp.prepare_banner(BANNER_FILE.read_bytes())[0], "현재 배너 이미지"
         except Exception:
             pass
     return None, "한글 양식 기본 이미지"
-
-
-def save_shared_banner(png):
-    # Atomic replace prevents other visitors from reading a partially written file.
-    tmp = None
-    try:
-        prepared, _ = kepco_hwp.prepare_banner(png)
-        with tempfile.NamedTemporaryFile(dir=SHARED_BANNER_FILE.parent,
-                                         prefix=".banner-", suffix=".tmp", delete=False) as f:
-            tmp = Path(f.name)
-            f.write(prepared)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, SHARED_BANNER_FILE)
-        return True, "사이트 공통 이미지로 저장했습니다."
-    except Exception as exc:
-        return False, "서버 저장 실패: %s" % exc
-    finally:
-        if tmp is not None:
-            tmp.unlink(missing_ok=True)
 
 
 def banner_revision(png):
@@ -1241,10 +1214,7 @@ elif st.session_state.page == "efficiency":
                     st.caption(f"마지막 수집 {ss.kp_collected_at} (한국시간) — 수집 시각의 최신 공개값이며 "
                                "실시간 가격을 보장하지 않습니다.")
 
-                st.markdown("### 상단 배너 이미지 (계절별 교체)")
-                flash = ss.pop("kp_banner_flash", None)
-                if flash:
-                    st.success(flash)
+                st.markdown("### 상단 배너 이미지")
                 banner_bytes, banner_label = current_banner()
                 if banner_bytes is None:
                     try:
@@ -1252,35 +1222,7 @@ elif st.session_state.page == "efficiency":
                     except Exception:
                         banner_bytes = None
                 if banner_bytes:
-                    show_image(banner_bytes, caption="현재 배너: " + banner_label)
-                st.caption("저장하면 모든 방문자에게 동일한 이미지가 적용됩니다. 이미 접속한 방문자는 새로고침하세요. "
-                           "서버 초기화·재배포 시에는 GitHub에 올린 기본 배너로 돌아갈 수 있습니다.")
-                st.button("공통 배너 새로고침", key="kp_banner_refresh")
-                if banner_bytes:
-                    st.download_button("현재 배너 백업 (GitHub 업로드용)", data=banner_bytes,
-                                       file_name="banner_current.png", mime="image/png", key="kp_banner_backup")
-                new_banner = st.file_uploader(
-                    "새 배너 이미지 (PNG/JPG, 권장 가로 1294 × 세로 304 픽셀, 제목 글자 포함한 완성본)",
-                    type=["png", "jpg", "jpeg"], key="kp_banner_upload")
-                if new_banner is not None:
-                    try:
-                        prepared, note = kepco_hwp.prepare_banner(new_banner.getvalue())
-                        show_image(prepared, caption="변경될 배너 미리보기")
-                        if note:
-                            st.info(note)
-                        if st.button("이 이미지로 변경하고 사이트 전체에 적용", key="kp_banner_save", type="primary"):
-                            ok, msg = save_shared_banner(prepared)
-                            if ok:
-                                ss.pop("kp_result", None)
-                                ss.kp_banner_flash = "사이트 공통 저장 완료 — 다른 PC에서도 새로고침하면 적용됩니다."
-                                st.rerun()
-                            else:
-                                st.error(msg + " 기존 저장 이미지는 유지됩니다.")
-                        st.download_button("GitHub 직접 업로드용 배너 저장", data=prepared,
-                                           file_name="banner_current.png", mime="image/png",
-                                           key="kp_banner_download")
-                    except Exception as exc:
-                        st.error("이미지를 읽을 수 없습니다: %s" % exc)
+                    show_image(banner_bytes, caption=banner_label)
 
                 st.markdown("### 주가 · 환율")
                 for key, label in labels.items():
