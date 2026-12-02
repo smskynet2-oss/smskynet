@@ -6,6 +6,7 @@ import io
 import re
 import zipfile
 from decimal import Decimal, ROUND_HALF_UP
+from hashlib import sha256
 
 import streamlit as st
 import streamlit.components.v1 as components
@@ -262,6 +263,9 @@ def kepco_generate():
         ss.kp_result = {"errors": errors}
         return
 
+    from kepco_image_store import load_image, replace_hwp_banner
+
+    banner = load_image()
     now = datetime.now(KST)
     kospi_img = kepco_images.render_kospi(idx["kospi"])
     kosdaq_img = kepco_images.render_kosdaq(idx["kosdaq"])
@@ -270,6 +274,8 @@ def kepco_generate():
         template, finance, energy,
         kepco_hwp.to_bmp(kospi_img, 254, 70), kepco_hwp.to_bmp(kosdaq_img, 218, 66),
         now.replace(tzinfo=None))
+    if banner is not None:
+        hwp = replace_hwp_banner(hwp, banner)
 
     def b64(im):
         buf = io.BytesIO()
@@ -281,6 +287,7 @@ def kepco_generate():
     ss.kp_result = {
         "errors": [],
         "hwp": hwp,
+        "banner_digest": sha256(banner).hexdigest() if banner else None,
         "name": "한전_주가지수_%s.hwp" % now.strftime("%Y%m%d_%H%M%S"),
         "preview": preview,
         "texts": kepco_hwp.paragraph_texts(hwp),
@@ -1190,7 +1197,7 @@ elif st.session_state.page == "efficiency":
                 unsafe_allow_html=True,
             )
 
-            from kepco_image_store import load_image, save_image
+            from kepco_image_store import banner_thumbnail, load_image, save_image
 
             with st.container(key="kepco_contents_image"):
                 st.markdown("### 한전 목차 이미지")
@@ -1207,7 +1214,8 @@ elif st.session_state.page == "efficiency":
                     except (ValueError, OSError) as exc:
                         st.session_state["kp_contents_notice"] = (False, str(exc))
                     else:
-                        st.session_state["kp_contents_notice"] = (True, "한전 목차 이미지를 저장했습니다.")
+                        st.session_state.pop("kp_result", None)
+                        st.session_state["kp_contents_notice"] = (True, "배너를 저장했습니다. 새 한글 보고서에 반영됩니다.")
 
                 st.file_uploader(
                     "한전 목차 이미지 업로드",
@@ -1218,13 +1226,14 @@ elif st.session_state.page == "efficiency":
                 notice = st.session_state.pop("kp_contents_notice", None)
                 if notice:
                     (st.success if notice[0] else st.error)(notice[1])
+                contents_image = None
                 try:
                     contents_image = load_image()
                 except OSError:
                     st.warning("저장한 한전 목차 이미지를 읽지 못했습니다.")
                 else:
                     if contents_image is not None:
-                        st.image(contents_image, caption="현재 공유 중인 한전 목차 이미지")
+                        st.image(banner_thumbnail(contents_image), caption="현재 한글 목차에 적용되는 상단 배너")
 
             ss = st.session_state
             labels = {
@@ -1280,6 +1289,10 @@ elif st.session_state.page == "efficiency":
                         ss.kp_result = {"errors": [f"보고서 생성 중 오류: {exc}"]}
 
             result = ss.get("kp_result")
+            current_banner = sha256(contents_image).hexdigest() if contents_image else None
+            if result and not result.get("errors") and result.get("banner_digest") != current_banner:
+                st.info("상단 배너가 바뀌었습니다. 한글 보고서를 다시 만들어 주세요.")
+                result = None
             if result:
                 with st.container(key="kepco_result"):
                     if result.get("errors"):
